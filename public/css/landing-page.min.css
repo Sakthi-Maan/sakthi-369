@@ -13282,7 +13282,6 @@ pre[class*=language-] {
   -moz-tab-size: 4;
   -o-tab-size: 4;
   tab-size: 4;
-  -webkit-hyphens: none;
   hyphens: none;
 }
 
@@ -13750,8 +13749,7 @@ div:where(.swal2-container) div:where(.swal2-popup) {
 }
 .card-transparent .card.card-folder:before {
   border: 1px solid #fff;
-  -webkit-backdrop-filter: blur(10px);
-          backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
   border-bottom: unset;
 }
 
@@ -13769,13 +13767,11 @@ div:where(.swal2-container) div:where(.swal2-popup) {
 }
 .card-glass .card {
   border: 1px solid #fff;
-  -webkit-backdrop-filter: blur(10px);
-          backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
 }
 .card-glass .card.card-folder:before {
   border: 1px solid #fff;
-  -webkit-backdrop-filter: blur(10px);
-          backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
   border-bottom: unset;
 }
 

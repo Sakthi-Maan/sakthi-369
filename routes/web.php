@@ -196,6 +196,7 @@ Route::group(['middleware' => ['auth', 'verified']], function () {
         Route::post('assign-provider', [HandymanController::class, 'updateProvider'])->name('handyman.updateProvider');
 
     });
+    
     Route::get('handymandetail/{id}', [HandymanController::class, 'handyman_detail'])->name('handyman.detail');
     Route::group(['middleware' => ['permission:coupon list']], function () {
         Route::resource('coupon', CouponController::class);

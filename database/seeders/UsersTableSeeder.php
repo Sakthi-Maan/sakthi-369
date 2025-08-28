@@ -24,11 +24,11 @@ class UsersTableSeeder extends Seeder
 
             $data = [
                 [
-                    'id' => 1,
-                    'username' => 'admin',
-                    'first_name' => 'Super',
+                    'id' => 111,
+                    'username' => 'Optima',
+                    'first_name' => 'Biz',
                     'last_name' => 'Admin',
-                    'email' => 'admin@admin.com',
+                    'email' => 'optimabiz@gmail.com',
                     'password' => bcrypt('12345678'),
                     'user_type' => 'admin',
                     'contact_number' => '9876543210',

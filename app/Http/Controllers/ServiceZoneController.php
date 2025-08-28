@@ -2,17 +2,14 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Geo;
 use App\Models\ServiceZone;
-use App\Models\User;
 use App\Models\Service;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Http\Request;
 use Yajra\DataTables\DataTables;
-use Illuminate\Support\Facades\Auth;
-use App\Models\ProviderAddressMapping;
-use App\Models\ServiceZoneMapping;
 use App\Models\ProviderZoneMapping;
+use App\Models\ServiceZoneMapping;
 
 class ServiceZoneController extends Controller
 {
@@ -21,7 +18,13 @@ class ServiceZoneController extends Controller
         $zones = ServiceZone::all();
 
         $zoneStats = $zones->map(function ($zone) {
-            $providerIds = $this->getProviderIdsInZone($zone);
+            $providerIds = ProviderZoneMapping::where('zone_id', $zone->id)
+                ->whereHas('provider', function ($query) {
+                    $query->where('status', 1);
+                })
+                ->pluck('provider_id')
+                ->unique()
+                ->toArray();
 
             $categoryIds = Service::whereIn('provider_id', $providerIds)
                 ->pluck('category_id')
@@ -35,6 +38,7 @@ class ServiceZoneController extends Controller
                 'categories' => count($categoryIds),
             ];
         });
+
         $auth_user = auth()->user();
         $pageTitle = trans('messages.list_form_title', ['form' => trans('messages.servicezone')]);
         $filter = [
@@ -59,21 +63,19 @@ class ServiceZoneController extends Controller
             if (auth()->check() && auth()->user()->hasAnyRole(['admin'])) {
                 $query->withTrashed();
             }
-            $primary_locale = app()->getLocale() ?? 'en';
 
             return $datatable->eloquent($query)
                 ->addColumn('check', function ($row) {
-                    return '<input type="checkbox" class="form-check-input select-table-row"  id="datatable-row-' . $row->id . '"  name="datatable_ids[]" value="' . $row->id . '" data-type="servicezone" onclick="dataTableRowCheck(' . $row->id . ',this)">';
+                    return '<input type="checkbox" class="form-check-input select-table-row" id="datatable-row-' . $row->id . '" name="datatable_ids[]" value="' . $row->id . '" data-type="servicezone" onclick="dataTableRowCheck(' . $row->id . ',this)">';
                 })
                 ->editColumn('name', function ($row) {
                     if (auth()->user()->can('service zone edit')) {
-                        return '<a class="btn-link btn-link-hover" href="' . route('servicezone.create', ['id' => $row->id]) . '">' . e($row->name) . '</a>';
+                        return '<a class="btn-link btn-link-hover" href="' . route('servicezone.edit', $row->id) . '">' . e($row->name) . '</a>';
                     }
                     return e($row->name);
                 })
                 ->addColumn('providers', function ($row) {
                     try {
-
                         $providerQuery = ProviderZoneMapping::where('zone_id', $row->id)
                             ->whereHas('provider', function ($query) {
                                 $query->where('status', 1);
@@ -83,12 +85,9 @@ class ServiceZoneController extends Controller
                         $providerCount = count($providerIds);
 
                         if ($providerCount > 0) {
-
                             return '<a class="btn-link btn-link-hover" data-bs-toggle="tooltip" title="View Provider" href="' . route('provider.index') . '?zone_id=' . $row->id . '">' . $providerCount . '</a>';
-                        } else {
-
-                            return $providerCount;
                         }
+                        return $providerCount;
                     } catch (\Exception $e) {
                         Log::error('Error getting providers for zone: ' . $row->id, [
                             'error' => $e->getMessage()
@@ -97,20 +96,17 @@ class ServiceZoneController extends Controller
                     }
                 })
                 ->addColumn('service_count', function ($row) {
-
-                    $servicecount = ServiceZoneMapping::where('zone_id', $row->id)
+                    $serviceCount = ServiceZoneMapping::where('zone_id', $row->id)
                         ->whereHas('service', function ($query) {
                             $query->where('status', 1)
                                 ->where('service_request_status', 'approve');
                         })
                         ->count();
 
-                    if ($servicecount > 0) {
-                        return '<a class="btn-link btn-link-hover" href="' . route('service.index') . '?zone_id=' . $row->id . '">' . $servicecount . '</a>';
-                    } else {
-
-                        return $servicecount;
+                    if ($serviceCount > 0) {
+                        return '<a class="btn-link btn-link-hover" href="' . route('service.index') . '?zone_id=' . $row->id . '">' . $serviceCount . '</a>';
                     }
+                    return $serviceCount;
                 })
                 ->editColumn('status', function ($row) {
                     $disabled = $row->trashed() ? 'disabled' : '';
@@ -132,122 +128,30 @@ class ServiceZoneController extends Controller
         }
     }
 
-    protected function getProviderIdsInZone($zone)
-    {
-        try {
-            $polygon = is_string($zone->coordinates)
-                ? json_decode($zone->coordinates, true)
-                : $zone->coordinates;
-
-            if (!$polygon || !is_array($polygon)) {
-                return [];
-            }
-
-            $mappings = ProviderAddressMapping::with('providers')
-                ->whereNotNull('address')
-                ->get();
-
-            $providerIds = [];
-
-            foreach ($mappings as $mapping) {
-                $location = null;
-
-                if ($mapping->latitude && $mapping->longitude) {
-                    $location = [
-                        'lat' => $mapping->latitude,
-                        'lng' => $mapping->longitude,
-                    ];
-                } else {
-                    $location = $this->getLatLngFromAddress($mapping->address);
-                    if ($location) {
-                        $mapping->latitude = $location['lat'];
-                        $mapping->longitude = $location['lng'];
-                        $mapping->save();
-                    }
-                }
-
-                if ($location && $this->pointInPolygon($location, $polygon)) {
-                    $providerIds[] = $mapping->provider_id;
-                }
-            }
-
-            return $providerIds;
-        } catch (\Exception $e) {
-            Log::error('Error in getProviderIdsInZone: ' . $e->getMessage());
-            return [];
-        }
-    }
-
-    protected function getLatLngFromAddress($address)
-    {
-        if (!$address) return null;
-
-        try {
-            $apiKey = config('services.google_maps.key');
-            if (!$apiKey) {
-                Log::error('Google Maps API key not configured');
-                return null;
-            }
-
-            $response = Http::timeout(5)->get("https://maps.googleapis.com/maps/api/geocode/json", [
-                'address' => $address,
-                'key' => $apiKey,
-            ]);
-
-            $data = $response->json();
-
-            if (!empty($data['results'][0]['geometry']['location'])) {
-                return [
-                    'lat' => $data['results'][0]['geometry']['location']['lat'],
-                    'lng' => $data['results'][0]['geometry']['location']['lng'],
-                ];
-            }
-        } catch (\Exception $e) {
-            Log::error('Error geocoding address: ' . $address, [
-                'error' => $e->getMessage()
-            ]);
-        }
-
-        return null;
-    }
-
     public function create(Request $request)
     {
-        // dd('hello');
         if (!auth()->user()->can('service zone add')) {
             return redirect()->back()->withErrors(trans('messages.demo_permission_denied'));
         }
 
         $id = $request->id;
-        $auth_user = authSession();
+        $auth_user = auth()->user();
         $servicezone = ServiceZone::find($id);
+        $geos = Geo::all();
 
-        // Handle coordinates for existing service zone
-        if ($servicezone) {
-            // Ensure coordinates are properly decoded
-            if (is_string($servicezone->coordinates)) {
-                $servicezone->coordinates = json_decode($servicezone->coordinates, true);
-            }
-            $pageTitle = trans('messages.update_form_title', ['form' => trans('messages.servicezone')]);
-        } else {
-            $pageTitle = trans('messages.add_button_form', ['form' => trans('messages.servicezone')]);
+        $pageTitle = $servicezone
+            ? trans('messages.update_form_title', ['form' => trans('messages.servicezone')])
+            : trans('messages.add_button_form', ['form' => trans('messages.servicezone')]);
+
+        if (!$servicezone) {
             $servicezone = new ServiceZone;
-            $servicezone->coordinates = [];
         }
 
-        // Debug coordinates
-        \Log::info('Service Zone Coordinates:', [
-            'zone_id' => $id,
-            'coordinates' => $servicezone->coordinates,
-            'coordinates_type' => gettype($servicezone->coordinates)
-        ]);
-
-        return view('servicezone.create', compact('pageTitle', 'servicezone', 'auth_user'));
+        return view('servicezone.create', compact('pageTitle', 'geos', 'servicezone', 'auth_user'));
     }
 
     public function store(Request $request)
     {
-
         if (!auth()->user()->can('service zone add')) {
             if ($request->ajax()) {
                 return response()->json([
@@ -260,26 +164,30 @@ class ServiceZoneController extends Controller
 
         $request->validate([
             'name' => 'required|string|unique:service_zones,name,' . ($request->id ?? 'NULL') . ',id',
-            'coordinates' => ['required', 'json', function ($attribute, $value, $fail) {
-                $decoded = json_decode($value, true);
-
-                if (!is_array($decoded) || count($decoded) < 3) {
-                    $fail('Please draw a valid zone with at least 3 points.');
-                }
-            }],
+            'state' => 'required|string|exists:geo,state',
+            'city' => [
+                'required',
+                'string',
+                'exists:geo,city',
+                function ($attribute, $value, $fail) use ($request) {
+                    $state = $request->input('state');
+                    if ($state && !Geo::where('state', $state)->where('city', $value)->exists()) {
+                        $fail('The selected city does not belong to the selected state.');
+                    }
+                },
+            ],
+            'status' => 'required|in:0,1',
         ]);
 
         try {
             $data = $request->all();
 
-            // Ensure coordinates are properly formatted as JSON string
-            $coordinates = is_array($data['coordinates']) ? json_encode($data['coordinates']) : $data['coordinates'];
-
             $result = ServiceZone::updateOrCreate(
                 ['id' => $data['id'] ?? null],
                 [
                     'name' => $data['name'],
-                    'coordinates' => $coordinates,
+                    'state' => $data['state'],
+                    'city' => $data['city'],
                     'status' => $data['status'] ?? 1,
                 ]
             );
@@ -303,7 +211,7 @@ class ServiceZoneController extends Controller
             if ($request->ajax()) {
                 return response()->json([
                     'success' => false,
-                    'message' => 'Zone Name already exists'
+                    'message' => 'Zone name already exists or an error occurred'
                 ], 500);
             }
 
@@ -311,14 +219,109 @@ class ServiceZoneController extends Controller
         }
     }
 
+    public function show($id)
+    {
+        if (!auth()->user()->can('service zone view')) {
+            if (request()->ajax()) {
+                return response()->json([
+                    'success' => false,
+                    'message' => trans('messages.demo_permission_denied')
+                ], 403);
+            }
+            return redirect()->back()->withErrors(trans('messages.demo_permission_denied'));
+        }
+
+        $servicezone = ServiceZone::findOrFail($id);
+        $pageTitle = trans('messages.view_form_title', ['form' => trans('messages.servicezone')]);
+        $geos = Geo::all();
+
+        return view('servicezone.show', compact('servicezone', 'pageTitle', 'geos'));
+    }
+
     public function edit($id)
     {
-        //
+        if (!auth()->user()->can('service zone edit')) {
+            if (request()->ajax()) {
+                return response()->json([
+                    'success' => false,
+                    'message' => trans('messages.demo_permission_denied')
+                ], 403);
+            }
+            return redirect()->back()->withErrors(trans('messages.demo_permission_denied'));
+        }
+
+        $servicezone = ServiceZone::findOrFail($id);
+        $geos = Geo::all();
+        $pageTitle = trans('messages.update_form_title', ['form' => trans('messages.servicezone')]);
+        $auth_user = auth()->user();
+
+        return view('servicezone.create', compact('servicezone', 'geos', 'pageTitle', 'auth_user'));
     }
 
     public function update(Request $request, $id)
     {
-        //
+        if (!auth()->user()->can('service zone edit')) {
+            if ($request->ajax()) {
+                return response()->json([
+                    'success' => false,
+                    'message' => trans('messages.demo_permission_denied')
+                ], 403);
+            }
+            return redirect()->back()->withErrors(trans('messages.demo_permission_denied'));
+        }
+
+        $request->validate([
+            'name' => 'required|string|unique:service_zones,name,' . $id . ',id',
+            'state' => 'required|string|exists:geo,state',
+            'city' => [
+                'required',
+                'string',
+                'exists:geo,city',
+                function ($attribute, $value, $fail) use ($request) {
+                    $state = $request->input('state');
+                    if ($state && !Geo::where('state', $state)->where('city', $value)->exists()) {
+                        $fail('The selected city does not belong to the selected state.');
+                    }
+                },
+            ],
+            'status' => 'required|in:0,1',
+        ]);
+
+        try {
+            $data = $request->all();
+
+            $result = ServiceZone::updateOrCreate(
+                ['id' => $id],
+                [
+                    'name' => $data['name'],
+                    'state' => $data['state'],
+                    'city' => $data['city'],
+                    'status' => $data['status'] ?? 1,
+                ]
+            );
+
+            $message = trans('messages.update_form', ['form' => trans('messages.servicezone')]);
+
+            if ($request->ajax()) {
+                return response()->json([
+                    'success' => true,
+                    'message' => $message
+                ]);
+            }
+
+            return redirect()->route('servicezone.index')->with('success', $message);
+        } catch (\Exception $e) {
+            Log::error('Error updating service zone: ' . $e->getMessage());
+
+            if ($request->ajax()) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Zone name already exists or an error occurred'
+                ], 500);
+            }
+
+            return redirect()->back()->withErrors(['error' => 'An error occurred while updating the service zone']);
+        }
     }
 
     public function destroy($id)
@@ -354,7 +357,6 @@ class ServiceZoneController extends Controller
 
             if ($request->type == 'restore') {
                 $zone->restore();
-                // $message = __('messages.restored');
                 $message = __('messages.msg_restored', ['name' => __('messages.servicezone')]);
             } elseif ($request->type == 'status') {
                 $zone->status = !$zone->status;
@@ -423,32 +425,5 @@ class ServiceZoneController extends Controller
                 'message' => 'An error occurred while processing the bulk action',
             ], 500);
         }
-    }
-
-    protected function pointInPolygon($point, $polygon)
-    {
-        $lat = $point['lat'];
-        $lng = $point['lng'];
-
-        $inside = false;
-        $numPoints = count($polygon);
-        $j = $numPoints - 1;
-
-        for ($i = 0; $i < $numPoints; $i++) {
-            $xi = $polygon[$i]['lat'];
-            $yi = $polygon[$i]['lng'];
-            $xj = $polygon[$j]['lat'];
-            $yj = $polygon[$j]['lng'];
-
-            $intersect = (($yi > $lng) != ($yj > $lng)) &&
-                ($lat < ($xj - $xi) * ($lng - $yi) / (($yj - $yi) ?: 0.0000001) + $xi);
-
-            if ($intersect) {
-                $inside = !$inside;
-            }
-            $j = $i;
-        }
-
-        return $inside;
     }
 }

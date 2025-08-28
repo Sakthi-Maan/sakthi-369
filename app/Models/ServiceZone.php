@@ -9,9 +9,10 @@ class ServiceZone extends Model
 {
     //
     use SoftDeletes;
-    protected $fillable = ['name', 'coordinates', 'status'];
+    protected $fillable = ['name', 'coordinates', 'status','city','state'];
 
     protected $casts = [
+        
         'coordinates' => 'array',
         'status' => 'boolean',
     ];

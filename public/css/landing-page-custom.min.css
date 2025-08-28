@@ -324,8 +324,7 @@ a {
     overflow-x: hidden;
     transition: visibility 0.3s ease-in-out, transform 0.3s ease-in-out;
     background: rgba(255, 255, 255, 0.8392156863);
-    -webkit-backdrop-filter: blur(0.5rem);
-            backdrop-filter: blur(0.5rem);
+    backdrop-filter: blur(0.5rem);
   }
   .mobile-offcanvas.show {
     visibility: visible;
